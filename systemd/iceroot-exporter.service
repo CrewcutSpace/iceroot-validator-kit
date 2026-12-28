@@ -1,0 +1,22 @@
+[Unit]
+Description=IceRoot validator exporter (Prometheus)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Set your validator's name or address.
+Environment=ICEROOT_VALIDATOR=
+Environment=ICEROOT_LOCAL_API=http://127.0.0.1:17669/api
+Environment=ICEROOT_PUBLIC_API=https://api-testnet.iceroot.com/api
+Environment=LISTEN_ADDR=0.0.0.0:7981
+ExecStart=/usr/bin/python3 /usr/local/bin/iceroot_exporter.py
+DynamicUser=yes
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

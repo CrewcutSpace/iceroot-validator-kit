@@ -1,0 +1,115 @@
+# Prometheus alert rules for an IceRoot validator.
+# Load with rule_files in prometheus.yml. Job: iceroot-validator (see scrape.yml).
+groups:
+  - name: iceroot-validator
+    rules:
+      - alert: IceRootExporterDown
+        expr: up{job="iceroot-validator"} == 0 or absent(up{job="iceroot-validator"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "IceRoot validator exporter is down"
+          description: "The alerts below see no data while it is down."
+
+      - alert: IceRootNodeDown
+        expr: iceroot_node_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot relay does not answer"
+          description: "The forger signs only through a relay that is up and synced. After a start the relay checks its store for a few minutes first."
+
+      - alert: IceRootNodeNotSynced
+        expr: iceroot_node_synced == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot relay is not synced"
+          description: "The forger does not sign while its relay is out of sync."
+
+      - alert: IceRootBehindNetwork
+        expr: (iceroot_network_height - iceroot_node_height) > 10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "IceRoot relay is {{ $value | printf \"%.0f\" }} blocks behind the network"
+
+      - alert: IceRootNetworkStalled
+        expr: iceroot_network_finality_ok == 0 or iceroot_network_last_block_age_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "IceRoot network is stalled"
+          description: "No new blocks or no new finalized blocks on the public API: the whole network, not only this node."
+
+      - alert: IceRootValidatorNotActive
+        expr: iceroot_validator_registered == 0 or iceroot_validator_active == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot validator is not active"
+          description: "Not registered, or resigned. 24 silent rounds (about 3 hours) with a seat resign a validator automatically; it has to be revoked by a transaction."
+
+      - alert: IceRootForgerOffline
+        expr: (iceroot_network_round - iceroot_validator_attestation_round) > 2
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The network does not see the IceRoot forger"
+          description: "No online attestation for more than two rounds: the forger is down, has no link to its relay or holds another key. New votes are refused after a while."
+
+      - alert: IceRootMissedBlocks
+        expr: max_over_time(iceroot_validator_round_blocks[25m]) == 0 and min_over_time(iceroot_validator_seated[25m]) == 1 and iceroot_network_finality_ok == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot validator has a seat but produced no block for three rounds"
+          description: "One slot a round, about 7 minutes. 24 silent rounds resign the validator."
+
+      - alert: IceRootLostSeat
+        expr: iceroot_validator_seated == 0 and max_over_time(iceroot_validator_seated[1h]) == 1
+        labels:
+          severity: warning
+        annotations:
+          summary: "IceRoot validator lost its seat"
+          description: "Fewer votes than the last seated validator, a resignation or a jail."
+
+      - alert: IceRootValidatorJailed
+        expr: iceroot_validator_jailed == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot validator is jailed"
+          description: "Two contradicting signatures were recorded. Make sure only one forger runs with the key."
+
+      - alert: IceRootNewEvidence
+        expr: increase(iceroot_validator_evidence[1h]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "New evidence against the IceRoot validator"
+          description: "The key signed two contradicting blocks. Stop every forger but one, now."
+
+      - alert: IceRootUpgradeRequired
+        expr: iceroot_node_unknown_activation_height > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "IceRoot upgrade announced at height {{ $value | printf \"%.0f\" }}"
+          description: "Seated validators announce a change this release does not know. Upgrade before that height, or the node stops there."
+
+      - alert: IceRootNewRelease
+        expr: iceroot_node_outdated == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "New Heartwood Core release"
+          description: "The relay does not run the newest release: https://github.com/iceroot-network/heartwood-core/releases"
