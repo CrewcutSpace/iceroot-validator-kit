@@ -1,0 +1,72 @@
+# docker compose up -d                                              relay
+# docker compose --profile validator up -d                          relay and forger
+# docker compose --profile validator --profile monitoring up -d     and the exporter
+name: iceroot
+
+x-node: &node
+  image: iceroot-node:${ICEROOT_RELEASE:?copy .env.example to .env}
+  platform: linux/amd64
+  # The API stays on the host's loopback, and the forger reaches its relay there.
+  network_mode: host
+  volumes:
+    - data:/var/lib/iceroot
+    - ./keys:/keys:ro
+  tmpfs:
+    - /run/iceroot:uid=10001,gid=10001,mode=0700,size=1m
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 50m, max-file: "3" }
+
+services:
+  # Writes the configuration and the keys into the volume, then exits.
+  setup:
+    <<: *node
+    build:
+      context: .
+      args:
+        ICEROOT_RELEASE: ${ICEROOT_RELEASE}
+    command: setup
+    environment:
+      ICEROOT_VALIDATOR: ${ICEROOT_VALIDATOR:-}
+
+  relay:
+    <<: *node
+    command: relay
+    environment: &log
+      HEARTWOOD_LOG_LEVEL: info
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "entrypoint.sh", "synced"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+
+  # One consensus key, one forger. Never start this on a second host.
+  forger:
+    <<: *node
+    profiles: [validator]
+    command: forger ${FORGER_ARGS:-}
+    environment: *log
+    restart: unless-stopped
+    stop_grace_period: 60s
+    depends_on:
+      relay: { condition: service_healthy }
+
+  exporter:
+    profiles: [monitoring]
+    image: ghcr.io/crewcutspace/iceroot-validator-exporter:main
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      ICEROOT_VALIDATOR: ${ICEROOT_VALIDATOR:-}
+      LISTEN_ADDR: ${EXPORTER_LISTEN:-127.0.0.1:7981}
+
+volumes:
+  # The chain, the keys and the forger's signing record.
+  data:

@@ -1612,7 +1612,7 @@
       }
     }
   ],
-  "description": "IceRoot validator: seat, rank, votes, forger, node health. https://github.com/CrewcutSpace/iceroot-validator-monitoring",
+  "description": "IceRoot validator: seat, rank, votes, forger, node health. https://github.com/CrewcutSpace/iceroot-validator-kit",
   "__inputs": [
     {
       "name": "DS_PROMETHEUS",

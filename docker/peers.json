@@ -1,0 +1,7 @@
+{
+    "list": [
+        { "ip": "2.31.201.27", "port": 17668, "nodeId": "45924de95710292eecfb5a1df3ff0364c625bb7973f4a24c3a231f2db2ed8575" },
+        { "ip": "2.31.191.43", "port": 17668, "nodeId": "9c2db97363d6cade782193cfbd683ea8d96328c7a4d5b487a712da0109c52fbf" },
+        { "ip": "89.167.66.184", "port": 17668, "nodeId": "d0f5ba377208cb6cde06b22a71ea7c5dca709ed2ce36b13a3a6520d237f1dba3" }
+    ]
+}

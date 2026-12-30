@@ -37,7 +37,7 @@ LISTEN_ADDR = os.environ.get("LISTEN_ADDR", "0.0.0.0:7981")
 RELEASES = "https://api.github.com/repos/iceroot-network/heartwood-core/releases/latest"
 RELEASE_TTL = 900
 UNIT = 10**18
-USER_AGENT = "iceroot-validator-monitoring/1.0"
+USER_AGENT = "iceroot-validator-kit/1.0"
 
 _release = {"tag": None, "at": 0.0}
 _release_lock = threading.Lock()
@@ -223,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/metrics":
             self._send(200, collect().text().encode(), "text/plain; version=0.0.4")
         elif self.path == "/":
-            self._send(200, b"iceroot-validator-monitoring: /metrics\n")
+            self._send(200, b"iceroot-validator-kit: /metrics\n")
         else:
             self._send(404, b"not found\n")
 

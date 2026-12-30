@@ -1,11 +1,122 @@
-# IceRoot Validator Monitoring
+# IceRoot Validator Kit
 
-Prometheus exporter, alert rules and a Grafana dashboard for [IceRoot](https://iceroot.com/) validators
-running [Heartwood Core](https://github.com/iceroot-network/heartwood-core).
+Run an [IceRoot](https://iceroot.com/) testnet node ([Heartwood Core](https://github.com/iceroot-network/heartwood-core))
+in Docker or Kubernetes and watch it with Prometheus and Grafana.
 
-The node has no `/metrics`. This kit reads its HTTP API and the public one and answers the questions a validator
+| | |
+|---|---|
+| **[Node](#run-a-node)** | Docker Compose for one server, a StatefulSet for Kubernetes. The image is built from the official release, and the build stops unless its signature and checksums match. |
+| **[Monitoring](#monitoring)** | Prometheus exporter, alert rules and a Grafana dashboard. Works with any relay, also one that runs outside this kit. |
+
+This is a community project, not an official IceRoot one.
+
+# Run a node
+
+One image, two roles: the **relay** follows the network, the **forger** signs the blocks of your validator. Start
+with the relay alone and add the forger once it is synced.
+
+You need a Linux x86-64 host with a synced clock and an SSD, outbound TCP 17668, and inbound TCP 17668 if you apply
+as a validator. Keep 17669 (the node's API) closed: it listens on loopback only.
+
+## The key files
+
+| File | |
+|---|---|
+| `passphrase` | passphrase of the key files |
+| `node.key` | node key from the wallet's validator registration. Without it a new one is created |
+| `consensus.key` | consensus key from the same registration. Validator only |
+
+Both key files must have the same passphrase. **The recovery phrase of your wallet never belongs on a server.**
+
+> [!WARNING]
+> Run the forger in one place only. Two forgers with the same consensus key get the validator jailed. Before you move
+> to another host, stop the old forger and take its data volume with you: it holds the signing record.
+
+## Docker
+
+### Relay
+
+```bash
+git clone https://github.com/CrewcutSpace/iceroot-validator-kit.git
+cd iceroot-validator-kit/docker
+cp .env.example .env
+mkdir -m 700 keys
+(umask 077; head -c 24 /dev/urandom | base64 > keys/passphrase)
+sudo chown -R 10001:10001 keys
+docker compose up -d --build
+```
+
+The container runs as user 10001, which has to own the key files. Check the node:
+
+```bash
+docker compose ps                  # healthy = synced
+docker compose logs -f relay
+docker compose logs setup          # prints your node id
+```
+
+### Forger
+
+1. Put `node.key`, `consensus.key` and their passphrase into `keys/`, owned by 10001 with mode 600.
+2. Set `ICEROOT_VALIDATOR` in `.env`. If this validator has never signed a block, also set
+   `FORGER_ARGS=--never-signed tice1...`.
+3. Restart with the forger; it waits until the relay is synced:
+
+```bash
+docker compose down
+docker compose --profile validator up -d
+```
+
+After the first signed block empty `FORGER_ARGS` and run the last command again.
+
+Add `--profile monitoring` to start the exporter as well. It listens on `127.0.0.1:7981`; set `EXPORTER_LISTEN` in
+`.env` to a private address and port if Prometheus runs elsewhere.
+
+### Update
+
+Set the new `ICEROOT_RELEASE` in `.env`, then:
+
+```bash
+docker compose --profile validator up -d --build
+```
+
+`docker compose down` keeps the data. `docker compose down -v` deletes it, **the signing record included**.
+
+## Kubernetes
+
+[`kubernetes/iceroot.yaml`](kubernetes/iceroot.yaml) runs relay, forger and exporter in one pod on the host network.
+
+1. Build the image and push it to your registry:
+
+```bash
+docker build --platform linux/amd64 --build-arg ICEROOT_RELEASE=0.2.3-testnet.1 \
+  -t registry.example.org/iceroot-node:0.2.3-testnet.1 docker/
+docker push registry.example.org/iceroot-node:0.2.3-testnet.1
+```
+
+2. Create the secret from the three files:
+
+```bash
+kubectl create namespace iceroot
+kubectl -n iceroot create secret generic iceroot-keys \
+  --from-file=passphrase --from-file=node.key --from-file=consensus.key
+```
+
+3. Change the values marked `CHANGE` in the manifest and apply it:
+
+```bash
+kubectl apply -f kubernetes/iceroot.yaml
+kubectl -n iceroot get pod iceroot-0 -w      # ready = synced
+```
+
+The first start of a validator that has never signed needs `--never-signed`, see the comment at the forger. Open TCP
+17668 to the internet and 7981 to your Prometheus only, on the firewall of the host: network policies do not apply
+to the host network.
+
+# Monitoring
+
+The node has no `/metrics`. The exporter reads its HTTP API and the public one and answers the questions a validator
 operator has: do I have a seat, how many votes are missing for one, does the network see my forger, do I produce
-my blocks, is the relay synced and on the current release. It alerts you the moment one of the answers changes.
+my blocks, is the relay synced and on the current release. The alerts tell you the moment one of the answers changes.
 
 | | |
 |---|---|
@@ -20,6 +131,8 @@ my blocks, is the relay synced and on the current release. It alerts you the mom
 - The name or address of your validator.
 
 ## 1. Run the exporter
+
+Skip this step if the exporter already runs with the node from this kit.
 
 ### Docker
 

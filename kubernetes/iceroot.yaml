@@ -1,0 +1,175 @@
+# IceRoot testnet validator: relay, forger and exporter in one pod.
+# Change every value marked CHANGE. The secret iceroot-keys is created by hand,
+# see the README.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: iceroot
+  labels:
+    # Only the privileged level allows the host network. The containers still
+    # run as non-root users without capabilities.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# Headless, only because a StatefulSet needs one: peers reach the relay on the
+# address of the host.
+apiVersion: v1
+kind: Service
+metadata:
+  name: iceroot
+  namespace: iceroot
+spec:
+  clusterIP: None
+  selector:
+    app: iceroot
+  ports:
+  - name: p2p
+    port: 17668
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: iceroot
+  namespace: iceroot
+spec:
+  serviceName: iceroot
+  # Never more than one: two forgers with one consensus key get the validator
+  # jailed.
+  replicas: 1
+  selector:
+    matchLabels:
+      app: iceroot
+  template:
+    metadata:
+      labels:
+        app: iceroot
+    spec:
+      automountServiceAccountToken: false
+      # Peers connect to the host's public address on 17668. The API stays on
+      # the host's loopback.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+      # Writes the configuration and the keys before both roles start.
+      - name: setup
+        image: registry.example.org/iceroot-node:0.2.3-testnet.1 # CHANGE
+        args: ["setup"]
+        env:
+        - name: ICEROOT_VALIDATOR
+          value: tice1... # CHANGE: address of the validator account
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts: &mounts
+        - name: data
+          mountPath: /var/lib/iceroot
+        - name: run
+          mountPath: /run/iceroot
+        - name: keys
+          mountPath: /keys
+          readOnly: true
+      containers:
+      - name: relay
+        image: registry.example.org/iceroot-node:0.2.3-testnet.1 # CHANGE
+        args: ["relay"]
+        env:
+        - name: HEARTWOOD_LOG_LEVEL
+          value: info
+        ports:
+        - name: p2p
+          containerPort: 17668
+        # No TCP probe of 17668: the relay can ban the prober.
+        readinessProbe:
+          exec:
+            command: ["entrypoint.sh", "synced"]
+          periodSeconds: 20
+          timeoutSeconds: 10
+        resources:
+          requests:
+            cpu: "1"
+            memory: 2Gi
+          limits:
+            memory: 6Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts: *mounts
+      - name: forger
+        image: registry.example.org/iceroot-node:0.2.3-testnet.1 # CHANGE
+        # First start of a validator that has NEVER signed:
+        #   args: ["forger", "--never-signed", "tice1..."]
+        # Go back to this line after the first signed block.
+        args: ["forger"]
+        env:
+        - name: HEARTWOOD_LOG_LEVEL
+          value: info
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            memory: 1Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts: *mounts
+      - name: exporter
+        image: ghcr.io/crewcutspace/iceroot-validator-exporter:main
+        env:
+        - name: ICEROOT_VALIDATOR
+          value: tice1... # CHANGE: name or address of the validator
+        # The internal address of the host. Open 7981 to Prometheus only.
+        - name: HOST_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        - name: LISTEN_ADDR
+          value: $(HOST_IP):7981
+        ports:
+        - name: metrics
+          containerPort: 7981
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 96Mi
+        securityContext:
+          runAsUser: 65534
+          runAsGroup: 65534
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+      volumes:
+      - name: keys
+        secret:
+          secretName: iceroot-keys
+      # The passphrase of the key files, in memory only.
+      - name: run
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Mi
+  # The chain, the keys and the forger's signing record.
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes: ["ReadWriteOnce"]
+      # storageClassName: fast-ssd # CHANGE if the default class is slow
+      resources:
+        requests:
+          storage: 30Gi
